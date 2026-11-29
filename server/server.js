@@ -5,17 +5,17 @@ const crypto = require('crypto');
 const db = require('./db');
 const { generateLayout } = require('./layout');
 const { haversine, buildRoute } = require('./routing');
+const auth = require('./auth');
 
 const app = express();
-app.use(cors());
+// Set CORS_ORIGIN (comma-separated) to restrict browser access to your admin site; unset allows any origin.
+app.use(cors(process.env.CORS_ORIGIN ? { origin: process.env.CORS_ORIGIN.split(',').map((o) => o.trim()) } : undefined));
 app.use(express.json());
 
-const tokens = new Set();
-const hash = (p) => crypto.createHash('sha256').update(String(p)).digest('hex');
+const bearer = (req) => (req.headers.authorization || '').replace('Bearer ', '');
 
 const requireAdmin = (req, res, next) => {
-  const token = (req.headers.authorization || '').replace('Bearer ', '');
-  if (!tokens.has(token)) return res.status(401).json({ error: 'Unauthorized' });
+  if (!auth.isValidToken(bearer(req))) return res.status(401).json({ error: 'Unauthorized' });
   next();
 };
 
@@ -128,11 +128,25 @@ const syncStatus = db.prepare(`
 
 app.post('/api/login', (req, res) => {
   const { username, password } = req.body || {};
-  const user = db.prepare('SELECT * FROM admin_users WHERE username=?').get(username);
-  if (!user || user.password_hash !== hash(password)) return res.status(401).json({ error: 'Invalid username or password' });
-  const token = crypto.randomBytes(24).toString('hex');
-  tokens.add(token);
-  res.json({ token, username: user.username });
+  const wait = auth.loginBlockedFor(req.ip, username);
+  if (wait) {
+    res.set('Retry-After', String(wait));
+    return res.status(429).json({ error: `Too many failed attempts. Try again in ${Math.ceil(wait / 60)} minute${wait > 60 ? 's' : ''}.` });
+  }
+  const user = db.prepare('SELECT * FROM admin_users WHERE username=?').get(String(username ?? ''));
+  const check = user ? auth.verifyPassword(password, user.password_hash) : { ok: false };
+  if (!check.ok) {
+    auth.recordLoginFailure(req.ip, username);
+    return res.status(401).json({ error: 'Invalid username or password' });
+  }
+  auth.recordLoginSuccess(req.ip, username);
+  if (check.needsUpgrade) db.prepare('UPDATE admin_users SET password_hash=? WHERE id=?').run(auth.hashPassword(password), user.id);
+  res.json({ token: auth.issueToken(user.username), username: user.username });
+});
+
+app.post('/api/logout', (req, res) => {
+  auth.revokeToken(bearer(req));
+  res.status(204).end();
 });
 
 const rectRing = (b) => [

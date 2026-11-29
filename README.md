@@ -188,6 +188,8 @@ python3 tests/visitor_flow.py   # API: search, record detail, grave coordinates,
 python3 tests/e2e_admin.py      # browser: login, records, grave assignment, map edits
 python3 tests/map_editor_delete.py    # browser: delete graves one by one, in bulk, occupied or not (reseed afterwards)
 python3 tests/map_editor_boundary.py  # browser: boundary points, nearest-edge insert, graves outside (reseed afterwards)
+python3 tests/roads_api.py            # API: path network editing and walking routes
+python3 tests/auth_api.py             # API: password hashing, login throttling, logout, token expiry (reseed afterwards)
 ```
 
 Run `npm run seed` in `server/` before the browser test to reset the data. The mobile app's screens are not covered by the automated tests.
@@ -205,7 +207,8 @@ Run `npm run seed` in `server/` before the browser test to reset the data. The m
 
 This is a prototype built for a capstone study. Known limitations:
 
-- **Not production-ready security.** Login tokens are kept in memory and do not expire, and passwords are hashed with unsalted SHA-256. Use a proper authentication system before any real deployment.
+- **Security is hardened but still prototype-grade.** Passwords use salted scrypt, login tokens expire (8 hours by default, `TOKEN_TTL_HOURS`), repeated failed logins are throttled (`LOGIN_MAX_ATTEMPTS`), and `CORS_ORIGIN` can restrict browser access. Tokens are still kept in server memory, so a restart signs everyone out, and there is no HTTPS, password change screen or per-user roles. Change the demo `admin` password and review this before any real deployment.
+- **Burial records are public.** The visitor app needs names and dates to search, so `GET /api/records` and `GET /api/graves` return them without logging in. Lease and lessee details are never included. Decide with the cemetery which records may be public before using real data.
 - **Online only.** The apps need a connection to the server. There is no offline mode.
 - **Point-based graves.** Each grave is a single point, not a surveyed outline.
 - **Sample layout.** The seeded graves and boundary are illustrative. A real deployment needs a survey of the actual plots.

@@ -1,0 +1,8 @@
+# Keep line endings consistent across Windows/macOS/Linux so merges don't show whole-file diffs.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.db binary

@@ -1,9 +1,8 @@
-const crypto = require('crypto');
 const db = require('./db');
 const config = require('./cemetery.config.json');
 const { generateLayout } = require('./layout');
 
-const hash = (p) => crypto.createHash('sha256').update(p).digest('hex');
+const { hashPassword } = require('./auth');
 
 const BOUNDARY_PAD = 0.00006;
 const records = [
@@ -116,7 +115,7 @@ const insertLease = db.prepare(`INSERT INTO leases
     insertLease.run(info.lastInsertRowid, lessee, L.op, L.or, L.amount, L.paid, L.start, L.end, L.status, L.via);
   });
 
-  db.prepare('INSERT INTO admin_users (username, password_hash) VALUES (?, ?)').run('admin', hash('admin123'));
+  db.prepare('INSERT INTO admin_users (username, password_hash) VALUES (?, ?)').run('admin', hashPassword('admin123'));
 });
 
 run();

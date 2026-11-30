@@ -39,21 +39,34 @@ CREATE TABLE IF NOT EXISTS admin_users (
   username TEXT NOT NULL UNIQUE,
   password_hash TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS road_nodes (
+  id INTEGER PRIMARY KEY,
+  cemetery_id INTEGER NOT NULL REFERENCES cemeteries(id),
+  latitude REAL NOT NULL,
+  longitude REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS road_edges (
+  id INTEGER PRIMARY KEY,
+  cemetery_id INTEGER NOT NULL REFERENCES cemeteries(id),
+  node_a_id INTEGER NOT NULL REFERENCES road_nodes(id) ON DELETE CASCADE,
+  node_b_id INTEGER NOT NULL REFERENCES road_nodes(id) ON DELETE CASCADE,
+  UNIQUE(node_a_id, node_b_id)
+);
 CREATE INDEX IF NOT EXISTS idx_graves_section ON graves(section);
 CREATE INDEX IF NOT EXISTS idx_records_name ON burial_records(full_name COLLATE NOCASE);
+CREATE INDEX IF NOT EXISTS idx_road_edges_a ON road_edges(node_a_id);
+CREATE INDEX IF NOT EXISTS idx_road_edges_b ON road_edges(node_b_id);
 `);
 
 const cemeteryCols = db.prepare('PRAGMA table_info(cemeteries)').all().map((c) => c.name);
 if (!cemeteryCols.includes('bounds')) db.exec('ALTER TABLE cemeteries ADD COLUMN bounds TEXT');
 if (!cemeteryCols.includes('boundary')) db.exec('ALTER TABLE cemeteries ADD COLUMN boundary TEXT');
 
-const leaseCols = db.prepare('PRAGMA table_info(leases)').all().map((c) => c.name);
-if (!leaseCols.includes('lessee_name')) db.exec('ALTER TABLE leases ADD COLUMN lessee_name TEXT');
-
 db.exec(`
 CREATE TABLE IF NOT EXISTS leases (
   id INTEGER PRIMARY KEY,
   record_id INTEGER NOT NULL UNIQUE REFERENCES burial_records(id) ON DELETE CASCADE,
+  lessee_name TEXT,
   order_of_payment_no TEXT,
   official_receipt_no TEXT,
   amount REAL,
@@ -67,5 +80,9 @@ CREATE TABLE IF NOT EXISTS leases (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_leases_receipt ON leases(official_receipt_no) WHERE official_receipt_no IS NOT NULL;
 INSERT INTO leases (record_id, status) SELECT id, 'unpaid' FROM burial_records WHERE id NOT IN (SELECT record_id FROM leases);
 `);
+
+// Migrate databases created before lessee_name existed (must run after the table exists).
+const leaseCols = db.prepare('PRAGMA table_info(leases)').all().map((c) => c.name);
+if (!leaseCols.includes('lessee_name')) db.exec('ALTER TABLE leases ADD COLUMN lessee_name TEXT');
 
 module.exports = db;

@@ -1,9 +1,8 @@
-const crypto = require('crypto');
 const db = require('./db');
 const config = require('./cemetery.config.json');
 const { generateLayout } = require('./layout');
 
-const hash = (p) => crypto.createHash('sha256').update(p).digest('hex');
+const { hashPassword } = require('./auth');
 
 const BOUNDARY_PAD = 0.00006;
 const records = [
@@ -62,7 +61,7 @@ const lesseeFor = (idx, name) => `${FIRST[idx % FIRST.length]} ${name.trim().spl
 
 
 const run = db.transaction(() => {
-  db.exec('DELETE FROM burial_records; DELETE FROM graves; DELETE FROM cemeteries; DELETE FROM admin_users;');
+  db.exec('DELETE FROM road_edges; DELETE FROM road_nodes; DELETE FROM burial_records; DELETE FROM graves; DELETE FROM cemeteries; DELETE FROM admin_users;');
 
   const placed = generateLayout(config.center, 1);
   const lats = placed.map((g) => g.latitude);
@@ -109,7 +108,6 @@ const insertLease = db.prepare(`INSERT INTO leases
   records.forEach(([name, dob, dod, bd, section, block, row, g], idx) => {
     const grave = findGrave.get(section, String(block), String(row), `%-${String(g).padStart(2, '0')}`);
     const created = `2025-0${(idx % 9) + 1}-1${idx % 9} 09:00:00`;
-    insertRecord.run(name, dob, dod, bd, grave.id, created);
     const info = insertRecord.run(name, dob, dod, bd, grave.id, created);
     occupy.run(grave.id);
        const L = leaseFor(idx, bd);
@@ -117,7 +115,7 @@ const insertLease = db.prepare(`INSERT INTO leases
     insertLease.run(info.lastInsertRowid, lessee, L.op, L.or, L.amount, L.paid, L.start, L.end, L.status, L.via);
   });
 
-  db.prepare('INSERT INTO admin_users (username, password_hash) VALUES (?, ?)').run('admin', hash('admin123'));
+  db.prepare('INSERT INTO admin_users (username, password_hash) VALUES (?, ?)').run('admin', hashPassword('admin123'));
 });
 
 run();

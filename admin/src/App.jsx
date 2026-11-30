@@ -9,6 +9,10 @@ function Login({ onLogin }) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [parkName, setParkName] = useState('');
+  useEffect(() => {
+    api('/cemetery').then((c) => setParkName(c.name)).catch(() => {});
+  }, []);
 
   const submit = async (e) => {
     e.preventDefault();
@@ -25,7 +29,7 @@ function Login({ onLogin }) {
     <main className="login">
       <form onSubmit={submit}>
         <h1>GraveFinder admin</h1>
-        <p className="muted">Hardin ng Alaala Memorial Park</p>
+        <p className="muted">{parkName}</p>
         <label>
           Username
           <input value={username} onChange={(e) => setUsername(e.target.value)} autoFocus />
@@ -36,7 +40,7 @@ function Login({ onLogin }) {
         </label>
         {error && <p className="error">{error}</p>}
         <button>Log in</button>
-        <p className="muted">Demo account: admin / admin123</p>
+        {import.meta.env.DEV && <p className="muted">Demo account: admin / admin123</p>}
       </form>
     </main>
   );
@@ -93,6 +97,7 @@ export default function App() {
   if (!user) return <Login onLogin={setUser} />;
 
   const logout = () => {
+    api('/logout', { method: 'POST' }).catch(() => {});
     auth.clear();
     setUser(null);
     setCemetery(null);

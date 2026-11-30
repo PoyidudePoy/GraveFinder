@@ -1,19 +1,21 @@
+require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
 const crypto = require('crypto');
 const db = require('./db');
 const { generateLayout } = require('./layout');
+const { haversine, buildRoute } = require('./routing');
+const auth = require('./auth');
 
 const app = express();
-app.use(cors());
+// Set CORS_ORIGIN (comma-separated) to restrict browser access to your admin site; unset allows any origin.
+app.use(cors(process.env.CORS_ORIGIN ? { origin: process.env.CORS_ORIGIN.split(',').map((o) => o.trim()) } : undefined));
 app.use(express.json());
 
-const tokens = new Set();
-const hash = (p) => crypto.createHash('sha256').update(String(p)).digest('hex');
+const bearer = (req) => (req.headers.authorization || '').replace('Bearer ', '');
 
 const requireAdmin = (req, res, next) => {
-  const token = (req.headers.authorization || '').replace('Bearer ', '');
-  if (!tokens.has(token)) return res.status(401).json({ error: 'Unauthorized' });
+  if (!auth.isValidToken(bearer(req))) return res.status(401).json({ error: 'Unauthorized' });
   next();
 };
 
@@ -126,11 +128,25 @@ const syncStatus = db.prepare(`
 
 app.post('/api/login', (req, res) => {
   const { username, password } = req.body || {};
-  const user = db.prepare('SELECT * FROM admin_users WHERE username=?').get(username);
-  if (!user || user.password_hash !== hash(password)) return res.status(401).json({ error: 'Invalid username or password' });
-  const token = crypto.randomBytes(24).toString('hex');
-  tokens.add(token);
-  res.json({ token, username: user.username });
+  const wait = auth.loginBlockedFor(req.ip, username);
+  if (wait) {
+    res.set('Retry-After', String(wait));
+    return res.status(429).json({ error: `Too many failed attempts. Try again in ${Math.ceil(wait / 60)} minute${wait > 60 ? 's' : ''}.` });
+  }
+  const user = db.prepare('SELECT * FROM admin_users WHERE username=?').get(String(username ?? ''));
+  const check = user ? auth.verifyPassword(password, user.password_hash) : { ok: false };
+  if (!check.ok) {
+    auth.recordLoginFailure(req.ip, username);
+    return res.status(401).json({ error: 'Invalid username or password' });
+  }
+  auth.recordLoginSuccess(req.ip, username);
+  if (check.needsUpgrade) db.prepare('UPDATE admin_users SET password_hash=? WHERE id=?').run(auth.hashPassword(password), user.id);
+  res.json({ token: auth.issueToken(user.username), username: user.username });
+});
+
+app.post('/api/logout', (req, res) => {
+  auth.revokeToken(bearer(req));
+  res.status(204).end();
 });
 
 const rectRing = (b) => [
@@ -281,14 +297,16 @@ app.put('/api/cemetery/boundary', requireAdmin, (req, res) => {
     const p = moved.get(g.id) || { latitude: g.latitude, longitude: g.longitude };
     return !inRing(p.latitude, p.longitude, ring);
   });
-  if (outside.length)
+  const deleteOutside = req.body.outside === 'delete';
+  if (outside.length && !deleteOutside)
     return res.status(409).json({
-      error: `${outside.length} grave${outside.length === 1 ? '' : 's'} would fall outside the new boundary (for example ${outside[0].grave_number}). Tick "Move the sample graves inside" or adjust the shape.`,
+      error: `${outside.length} grave${outside.length === 1 ? '' : 's'} would fall outside the new boundary (for example ${outside[0].grave_number}). Move the sample graves inside, delete the graves outside, or adjust the shape.`,
       outside: outside.length,
     });
   db.transaction(() => {
     const upd = db.prepare('UPDATE graves SET latitude=?, longitude=? WHERE id=?');
     updates.forEach((u) => upd.run(u.latitude, u.longitude, u.id));
+    if (outside.length) removeGraves(outside.map((g) => g.id), true);
     db.prepare('UPDATE cemeteries SET boundary=?, bounds=? WHERE id=(SELECT id FROM cemeteries LIMIT 1)').run(JSON.stringify(ring), JSON.stringify(ringBounds(ring)));
   })();
   invalidateCemetery();
@@ -373,14 +391,129 @@ app.put('/api/graves/:id', requireAdmin, (req, res) => {
   res.json(db.prepare('SELECT * FROM graves WHERE id=?').get(grave.id));
 });
 
+// Deletes graves. Burial records are never deleted here: if `unassign` is true the
+// records of those graves are kept and simply lose their grave. Call inside a transaction.
+const removeGraves = (ids, unassign) => {
+  let unassigned = 0;
+  const unlink = db.prepare('UPDATE burial_records SET grave_id=NULL WHERE grave_id=?');
+  const del = db.prepare('DELETE FROM graves WHERE id=?');
+  ids.forEach((id) => {
+    if (unassign) unassigned += unlink.run(id).changes;
+    del.run(id);
+  });
+  return unassigned;
+};
+
 app.delete('/api/graves/:id', requireAdmin, (req, res) => {
   const grave = db.prepare('SELECT id FROM graves WHERE id=?').get(req.params.id);
   if (!grave) return res.status(404).json({ error: 'Grave not found' });
+  const unassign = req.query.unassign === 'true';
   const taken = db.prepare('SELECT id FROM burial_records WHERE grave_id=?').get(grave.id);
-  if (taken) return res.status(409).json({ error: 'This grave has a burial record. Remove the assignment first.' });
-  db.prepare('DELETE FROM graves WHERE id=?').run(grave.id);
+  if (taken && !unassign) return res.status(409).json({ error: 'This grave has a burial record. Remove the assignment first.' });
+  db.transaction(() => removeGraves([grave.id], unassign))();
   invalidateCemetery();
   res.status(204).end();
+});
+
+app.get('/api/roads', (req, res) => {
+  const nodes = db.prepare('SELECT id, latitude, longitude FROM road_nodes ORDER BY id').all();
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const edges = db
+    .prepare('SELECT id, node_a_id AS a, node_b_id AS b FROM road_edges ORDER BY id')
+    .all()
+    .map((e) => ({ ...e, length_m: Math.round(haversine(byId.get(e.a), byId.get(e.b))) }));
+  res.json({ nodes, edges });
+});
+
+app.post('/api/roads/nodes', requireAdmin, (req, res) => {
+  const { latitude, longitude } = req.body || {};
+  if (isNaN(latitude) || isNaN(longitude) || latitude === '' || longitude === '')
+    return res.status(400).json({ error: 'latitude and longitude are required' });
+  const outside = checkLocation(Number(latitude), Number(longitude));
+  if (outside) return res.status(400).json({ error: outside });
+  const info = db.prepare('INSERT INTO road_nodes (cemetery_id, latitude, longitude) VALUES (1,?,?)').run(Number(latitude), Number(longitude));
+  res.status(201).json(db.prepare('SELECT id, latitude, longitude FROM road_nodes WHERE id=?').get(info.lastInsertRowid));
+});
+
+app.put('/api/roads/nodes/:id', requireAdmin, (req, res) => {
+  const node = db.prepare('SELECT id FROM road_nodes WHERE id=?').get(req.params.id);
+  if (!node) return res.status(404).json({ error: 'Point not found' });
+  const { latitude, longitude } = req.body || {};
+  if (isNaN(latitude) || isNaN(longitude) || latitude === '' || longitude === '')
+    return res.status(400).json({ error: 'latitude and longitude are required' });
+  const outside = checkLocation(Number(latitude), Number(longitude));
+  if (outside) return res.status(400).json({ error: outside });
+  db.prepare('UPDATE road_nodes SET latitude=?, longitude=? WHERE id=?').run(Number(latitude), Number(longitude), node.id);
+  res.json(db.prepare('SELECT id, latitude, longitude FROM road_nodes WHERE id=?').get(node.id));
+});
+
+app.delete('/api/roads/nodes/:id', requireAdmin, (req, res) => {
+  // road_edges has ON DELETE CASCADE on both node columns (foreign_keys is ON),
+  // so any path segments touching this point go with it.
+  const info = db.prepare('DELETE FROM road_nodes WHERE id=?').run(req.params.id);
+  if (!info.changes) return res.status(404).json({ error: 'Point not found' });
+  res.status(204).end();
+});
+
+app.post('/api/roads/edges', requireAdmin, (req, res) => {
+  let { a, b } = req.body || {};
+  a = Number(a);
+  b = Number(b);
+  if (!a || !b || a === b) return res.status(400).json({ error: 'Pick two different points to connect' });
+  const [lo, hi] = a < b ? [a, b] : [b, a];
+  const found = db.prepare('SELECT id FROM road_nodes WHERE id IN (?,?)').all(lo, hi);
+  if (found.length !== 2) return res.status(404).json({ error: 'Point not found' });
+  try {
+    const info = db.prepare('INSERT INTO road_edges (cemetery_id, node_a_id, node_b_id) VALUES (1,?,?)').run(lo, hi);
+    res.status(201).json({ id: info.lastInsertRowid, a: lo, b: hi });
+  } catch (e) {
+    if (String(e.message).includes('UNIQUE')) return res.status(409).json({ error: 'Those points are already connected' });
+    throw e;
+  }
+});
+
+app.delete('/api/roads/edges/:id', requireAdmin, (req, res) => {
+  const info = db.prepare('DELETE FROM road_edges WHERE id=?').run(req.params.id);
+  if (!info.changes) return res.status(404).json({ error: 'Path segment not found' });
+  res.status(204).end();
+});
+
+// Walking route from a visitor's position (real GPS or the simulated gate) to
+// a grave, over the path network drawn in the admin. Falls back to a direct
+// line (on_road: false) if no paths are drawn yet, or they don't connect the
+// two points.
+app.get('/api/route', (req, res) => {
+  const { lat, lng, grave_id } = req.query;
+  if (isNaN(lat) || isNaN(lng) || lat === '' || lng === '') return res.status(400).json({ error: 'lat and lng are required' });
+  const grave = db.prepare('SELECT latitude, longitude FROM graves WHERE id=?').get(grave_id);
+  if (!grave) return res.status(404).json({ error: 'Grave not found' });
+  const nodes = db.prepare('SELECT id, latitude, longitude FROM road_nodes').all();
+  const edges = db.prepare('SELECT id, node_a_id AS a, node_b_id AS b FROM road_edges').all();
+  const from = { latitude: Number(lat), longitude: Number(lng) };
+  const to = { latitude: grave.latitude, longitude: grave.longitude };
+  res.json(buildRoute({ nodes, edges }, from, to));
+});
+
+// Delete many graves at once: { ids: [1, 2, 3] } or { all: true }, plus { unassign: true } to
+// also delete graves that hold a burial record (the record is kept, without a grave).
+app.post('/api/graves/bulk-delete', requireAdmin, (req, res) => {
+  const body = req.body || {};
+  let ids;
+  if (body.all === true) ids = db.prepare('SELECT id FROM graves').all().map((g) => g.id);
+  else if (Array.isArray(body.ids) && body.ids.every(Number.isInteger)) ids = [...new Set(body.ids)];
+  else return res.status(400).json({ error: 'Send { ids: [...] } or { all: true }' });
+  if (!ids.length) return res.json({ deleted: 0, unassigned: 0 });
+  const unassign = body.unassign === true;
+  const marks = ids.map(() => '?').join(',');
+  const occupied = db.prepare(`SELECT COUNT(*) c FROM burial_records WHERE grave_id IN (${marks})`).get(...ids).c;
+  if (occupied && !unassign)
+    return res.status(409).json({
+      error: `${occupied} of these graves ${occupied === 1 ? 'has a burial record' : 'have burial records'}. Nothing was deleted.`,
+      occupied,
+    });
+  const result = db.transaction(() => ({ deleted: ids.length, unassigned: removeGraves(ids, unassign) }))();
+  invalidateCemetery();
+  res.json(result);
 });
 
 const recordWhere = (query, withLease) => {
@@ -538,8 +671,25 @@ const fs = require('fs');
 const path = require('path');
 
 const TILE_DIR = path.join(__dirname, 'tile-cache');
-const TILE_UA = process.env.TILE_USER_AGENT || 'GraveFinder-CvSU-INSY55/1.0 (contact: clarkkent123@gmail.com)';
+const TILE_UA = process.env.TILE_USER_AGENT || 'GraveFinder-AcademicPrototype/1.0 (contact: CHANGE-ME@example.com)';
+const TILE_UA_IS_PLACEHOLDER = !process.env.TILE_USER_AGENT;
 const TILE_MAX_AGE_MS = 7 * 24 * 3600 * 1000;
+const TILE_PLACEHOLDER = fs.readFileSync(path.join(__dirname, 'assets', 'tile-unavailable.png'));
+
+// OSM's tile policy blocks generic/placeholder User-Agents, and blocks harder
+// once a run of requests comes in quickly (exactly what happens when someone
+// zooms in). Warn loudly, but only once a minute, so the console stays readable.
+let lastUaWarning = 0;
+const warnAboutUa = () => {
+  const now = Date.now();
+  if (now - lastUaWarning < 60_000) return;
+  lastUaWarning = now;
+  console.warn(
+    TILE_UA_IS_PLACEHOLDER
+      ? '[tiles] TILE_USER_AGENT is not set, so OpenStreetMap is very likely refusing tiles ("Access blocked"). Copy server/.env.example to server/.env, put a real contact in it, and restart the server.'
+      : '[tiles] OpenStreetMap is refusing tiles even with a TILE_USER_AGENT set. This usually means too many requests too fast from this network, or a shared IP that is already rate-limited elsewhere. Wait a few minutes before trying again.'
+  );
+};
 
 let tileActive = 0;
 const tileQueue = [];
@@ -570,7 +720,7 @@ async function fetchTile(z, x, y, file) {
       await new Promise((r) => setTimeout(r, 500));
     }
     if (!upstream.ok) {
-      console.warn(`[tiles] OSM refused ${z}/${x}/${y}: HTTP ${upstream.status} (User-Agent: ${TILE_UA})`);
+      if (upstream.status === 403 || upstream.status === 429) warnAboutUa();
       throw new Error(`OSM HTTP ${upstream.status}`);
     }
     const buf = Buffer.from(await upstream.arrayBuffer());
@@ -613,7 +763,10 @@ app.get('/api/tiles/:z/:x/:y.png', async (req, res) => {
   } catch (e) {
     if (!/^OSM HTTP/.test(e.message)) console.warn(`[tiles] fetch failed for ${z}/${x}/${y}: ${e.message}`);
     if (stat) return sendCached();
-    res.status(502).end();
+    // Serve a quiet neutral tile instead of a broken image or OSM's own
+    // "Access blocked" graphic. Short max-age so the map fills in for real
+    // as soon as tiles start working again, without the user refreshing.
+    res.set('Cache-Control', 'public, max-age=20').type('png').send(TILE_PLACEHOLDER);
   }
 });
 

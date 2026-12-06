@@ -3,7 +3,57 @@ import { api, auth, show, gravePath } from './api';
 import Records from './Records';
 import MapPage from './MapPage';
 import Reconciliation from './Reconciliation';
+import parkLogo from '../assets/logo.png';
 
+function SidebarIcon({ name }) {
+  return (
+    <svg
+      className="rail-icon"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      {name === 'overview' && (
+        <>
+          <rect x="4" y="4" width="6" height="6" rx="1" />
+          <rect x="14" y="4" width="6" height="6" rx="1" />
+          <rect x="4" y="14" width="6" height="6" rx="1" />
+          <rect x="14" y="14" width="6" height="6" rx="1" />
+        </>
+      )}
+      {name === 'records' && (
+        <>
+          <path d="M8 4h10a2 2 0 0 1 2 2v13H8a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z" />
+          <path d="M6 7H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h13" />
+          <path d="M10 8h6M10 12h6M10 16h4" />
+        </>
+      )}
+      {name === 'reconciliation' && (
+        <>
+          <rect x="5" y="5" width="14" height="16" rx="2" />
+          <path d="M9 5V3h6v2M8.5 12l2 2 5-5M9 17h6" />
+        </>
+      )}
+      {name === 'map' && (
+        <>
+          <path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3z" />
+          <path d="M9 3v15M15 6v15" />
+        </>
+      )}
+      {name === 'admin' && (
+        <>
+          <circle cx="12" cy="8" r="3.25" />
+          <path d="M5.5 20a6.5 6.5 0 0 1 13 0" />
+        </>
+      )}
+    </svg>
+  );
+}
 
 function Login({ onLogin }) {
   const [username, setUsername] = useState('');
@@ -67,19 +117,21 @@ function Overview({ go }) {
         ))}
       </dl>
       <h2>Recently added</h2>
-      <table>
-        <thead><tr><th>Name</th><th>Died</th><th>Location</th><th>Added</th></tr></thead>
-        <tbody>
-          {s.recentRecords.map((r) => (
-            <tr key={r.id}>
-              <td>{r.full_name}</td>
-              <td>{r.date_of_death}</td>
-              <td>{gravePath(r)}</td>
-              <td>{show(r.created_at?.slice(0, 10))}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <div className="table-wrap">
+        <table>
+          <thead><tr><th>Name</th><th>Died</th><th>Location</th><th>Added</th></tr></thead>
+          <tbody>
+            {s.recentRecords.map((r) => (
+              <tr key={r.id}>
+                <td>{r.full_name}</td>
+                <td>{r.date_of_death}</td>
+                <td>{gravePath(r)}</td>
+                <td>{show(r.created_at?.slice(0, 10))}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
       <p><button className="link" onClick={() => go('records')}>Manage all records</button></p>
     </>
   );
@@ -102,17 +154,34 @@ export default function App() {
     setUser(null);
     setCemetery(null);
   };
-const nav = [['overview', 'Overview'], ['records', 'Burial records'], ['reconciliation', 'Reconciliation'], ['map', 'Cemetery map']];
+  const nav = [
+    ['overview', 'Overview', 'overview'],
+    ['records', 'Burial records', 'records'],
+    ['reconciliation', 'Reconciliation', 'reconciliation'],
+    ['map', 'Cemetery map', 'map'],
+  ];
 
   return (
     <div className="shell">
       <nav className="rail">
-        <strong>GraveFinder</strong>
-        {nav.map(([k, label]) => (
-          <button key={k} className={page === k ? 'active' : ''} onClick={() => setPage(k)}>{label}</button>
+        <div className="brand">
+          <img className="brand-logo" src={parkLogo} alt="Hardin ng Alaala Memorial Park seal" />
+          <span className="brand-copy">
+            <strong>GraveFinder</strong>
+            <small>PARK ADMINISTRATION</small>
+          </span>
+        </div>
+        {nav.map(([k, label, icon]) => (
+          <button key={k} className={page === k ? 'active' : ''} onClick={() => setPage(k)} aria-current={page === k ? 'page' : undefined}>
+            <SidebarIcon name={icon} />
+            <span>{label}</span>
+          </button>
         ))}
         <span className="grow" />
-        <span className="muted">{user.username}</span>
+        <div className="rail-user muted">
+          <span className="rail-user-icon"><SidebarIcon name="admin" /></span>
+          <span>{user.username}</span>
+        </div>
         <button onClick={logout}>Log out</button>
       </nav>
       <main className="content">

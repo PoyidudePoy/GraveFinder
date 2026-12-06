@@ -21,13 +21,17 @@ const byName = (a, b) => a.full_name.localeCompare(b.full_name);
 
 const SORTS = {
   name: { label: 'Name (A to Z)', fn: byName },
+  idAsc: { label: 'ID (lowest first)', fn: (a, b) => a.id - b.id },
+  idDesc: { label: 'ID (highest first)', fn: (a, b) => b.id - a.id },
+  dateAddedDesc: { label: 'Date added (newest first)', fn: (a, b) => (b.created_at || '').localeCompare(a.created_at || '') || b.id - a.id },
+  dateAddedAsc: { label: 'Date added (oldest first)', fn: (a, b) => (a.created_at || '').localeCompare(b.created_at || '') || a.id - b.id },
   attention: { label: 'Lease: provisional, unpaid, then paid', fn: (a, b) => rank(a) - rank(b) || byName(a, b) },
   paidFirst: { label: 'Lease: paid first', fn: (a, b) => rank(b) - rank(a) || byName(a, b) },
   leaseEnd: { label: 'Lease end (soonest first)', fn: (a, b) => (a.lease_end || '9999').localeCompare(b.lease_end || '9999') || byName(a, b) },
   buried: { label: 'Burial date (newest first)', fn: (a, b) => (b.burial_date || '').localeCompare(a.burial_date || '') || byName(a, b) },
 };
 
-function RecordForm({ record, cemetery, onClose, onSaved }) {
+function RecordForm({ record, cemetery, onClose, onSaved, inline = false }) {
   const [f, setF] = useState(record ? { ...empty, ...Object.fromEntries(Object.entries(record).map(([k, v]) => [k, v ?? ''])) } : empty);
   const [graves, setGraves] = useState([]);
   const [pickOnMap, setPickOnMap] = useState(false);
@@ -62,7 +66,12 @@ function RecordForm({ record, cemetery, onClose, onSaved }) {
     try {
       const body = { ...f, grave_id: f.grave_id || null };
       await api(record ? `/records/${record.id}` : '/records', { method: record ? 'PUT' : 'POST', body });
-      onSaved();
+      if (!record) {
+        setF(empty);
+        setErrors({});
+        setPickOnMap(false);
+      }
+      onSaved(!record);
     } catch (ex) {
       setErrors(ex.errors || { form: ex.message });
     } finally {
@@ -71,13 +80,13 @@ function RecordForm({ record, cemetery, onClose, onSaved }) {
   };
 
   return (
-    <div className="overlay">
-      <form className="dialog" onSubmit={submit} noValidate>
+    <div className={inline ? 'records-form-panel' : 'overlay'}>
+      <form className={`dialog${inline ? ' records-form-inline' : ''}`} onSubmit={submit} noValidate>
         <h2>{record ? 'Edit burial record' : 'New burial record'}</h2>
         {errors.form && <p className="error">{errors.form}</p>}
         <label>
           Full name
-          <input value={f.full_name} onChange={set('full_name')} autoFocus />
+          <input value={f.full_name} onChange={set('full_name')} autoFocus={!inline} />
           {err('full_name')}
         </label>
         <div className="row3">
@@ -161,7 +170,7 @@ function RecordForm({ record, cemetery, onClose, onSaved }) {
           </div>
         </fieldset>
         <div className="actions">
-          <button type="button" className="secondary" onClick={onClose}>Cancel</button>
+          {!inline && <button type="button" className="secondary" onClick={onClose}>Cancel</button>}
           <button type="submit" disabled={saving}>{record ? 'Save changes' : 'Create record'}</button>
         </div>
       </form>
@@ -176,7 +185,7 @@ export default function Records({ cemetery }) {
   const [section, setSection] = useState('');
   const [status, setStatus] = useState('');
   const [lease, setLease] = useState('');
-  const [sort, setSort] = useState('name');
+  const [sort, setSort] = useState('dateAddedDesc');
   const [editing, setEditing] = useState(null);
   const [notice, setNotice] = useState('');
 
@@ -202,8 +211,8 @@ export default function Records({ cemetery }) {
     load();
   };
 
-  const saved = () => {
-    setNotice(editing === 'new' ? 'Record created' : 'Changes saved');
+  const saved = (created) => {
+    setNotice(created ? 'Record created' : 'Changes saved');
     setEditing(null);
     load();
   };
@@ -211,14 +220,17 @@ export default function Records({ cemetery }) {
   // Clicking the Lease header flips between "needs attention first" and "paid first".
   const toggleLeaseSort = () => setSort(sort === 'attention' ? 'paidFirst' : 'attention');
   const arrow = sort === 'attention' ? ' \u25B2' : sort === 'paidFirst' ? ' \u25BC' : '';
+  const toggleIdSort = () => setSort(sort === 'idAsc' ? 'idDesc' : 'idAsc');
+  const idArrow = sort === 'idAsc' ? ' \u25B2' : sort === 'idDesc' ? ' \u25BC' : '';
+  const toggleDateAddedSort = () => setSort(sort === 'dateAddedDesc' ? 'dateAddedAsc' : 'dateAddedDesc');
+  const dateAddedArrow = sort === 'dateAddedDesc' ? ' \u25BC' : sort === 'dateAddedAsc' ? ' \u25B2' : '';
 
   return (
     <>
       <header className="pagehead">
         <h1>Burial records</h1>
-        <button onClick={() => setEditing('new')}>New record</button>
       </header>
-      <div className="filters">
+      <div className="filters records-filters">
         <input placeholder="Search by name" value={q} onChange={(e) => setQ(e.target.value)} />
         <select value={section} onChange={(e) => setSection(e.target.value)}>
           <option value="">All sections</option>
@@ -238,42 +250,70 @@ export default function Records({ cemetery }) {
         <select value={sort} onChange={(e) => setSort(e.target.value)} aria-label="Sort records">
           {Object.entries(SORTS).map(([k, s]) => <option key={k} value={k}>Sort: {s.label}</option>)}
         </select>
-        <span className="muted">{rows.length} shown</span>
         {notice && <span className="notice">{notice}</span>}
       </div>
-      <table>
-        <thead>
-          <tr>
-            <th>ID</th><th>Name</th><th>Born</th><th>Died</th><th>Buried</th><th>Lessee</th>
-            <th><button className="link" onClick={toggleLeaseSort}>Lease{arrow}</button></th>
-            <th>Location</th><th>Coordinates</th><th></th>
-          </tr>
-        </thead>
-        <tbody>
-          {sorted.map((r) => (
-            <tr key={r.id}>
-              <td>{r.id}</td>
-              <td>{r.full_name}</td>
-              <td className="nw">{show(r.date_of_birth)}</td>
-              <td className="nw">{r.date_of_death}</td>
-              <td className="nw">{show(r.burial_date)}</td>
-              <td>{show(r.lessee_name)}</td>
-              <td><LeaseBadge r={r} /></td>
-              <td>{gravePath(r)}</td>
-              <td className="num">{r.latitude ? `${r.latitude.toFixed(6)}, ${r.longitude.toFixed(6)}` : '—'}</td>
-              <td className="rowactions">
-                <button className="link" onClick={() => setEditing(r)}>Edit</button>
-                <button className="link danger" onClick={() => remove(r)}>Delete</button>
-              </td>
-            </tr>
-          ))}
-          {loaded && !rows.length && (
-            <tr><td colSpan="10" className="empty">No records match. Clear the search or add a new record.</td></tr>
-          )}
-        </tbody>
-      </table>
+      <div className="records-workspace">
+        <section className="records-list">
+          <div className="records-list-heading">
+            <h2>Current records</h2>
+            <span className="muted">{rows.length} shown</span>
+          </div>
+          <div className="table-wrap records-table-wrap">
+            <table className="records-table">
+              <thead>
+                <tr>
+                  <th>
+                    <span>ID / added</span>
+                    <span className="record-sort-controls">
+                      <button className="link" onClick={toggleIdSort}>ID{idArrow}</button>
+                      <button className="link" onClick={toggleDateAddedSort}>Added{dateAddedArrow}</button>
+                    </span>
+                  </th>
+                  <th>Burial details</th>
+                  <th>Lessee</th>
+                  <th><button className="link" onClick={toggleLeaseSort}>Lease status{arrow}</button></th>
+                  <th>Location</th>
+                  <th aria-label="Actions"></th>
+                </tr>
+              </thead>
+              <tbody>
+                {sorted.map((r) => (
+                  <tr key={r.id}>
+                    <td className="record-stamp-cell">
+                      <span className="record-stamp">
+                        <span>ID {r.id}</span>
+                        <span>Added {show(r.created_at?.slice(0, 10))}</span>
+                      </span>
+                    </td>
+                    <td className="record-summary">
+                      <strong>{r.full_name}</strong>
+                      <span className="record-meta">Born {show(r.date_of_birth)} · Died {show(r.date_of_death)}</span>
+                      <span className="record-meta">Buried {show(r.burial_date)}</span>
+                    </td>
+                    <td>{show(r.lessee_name)}</td>
+                    <td className="record-lease">
+                      <LeaseBadge r={r} />
+                      <span className="record-meta">Start {show(r.lease_start)}</span>
+                      <span className="record-meta">End {show(r.lease_end)}</span>
+                    </td>
+                    <td>{gravePath(r)}</td>
+                    <td className="rowactions">
+                      <button className="link" onClick={() => setEditing(r)}>Edit</button>
+                      <button className="link danger" onClick={() => remove(r)}>Delete</button>
+                    </td>
+                  </tr>
+                ))}
+                {loaded && !rows.length && (
+                  <tr><td colSpan="6" className="empty">No records match. Clear the search or add a new record.</td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+        <RecordForm inline record={null} cemetery={cemetery} onSaved={saved} />
+      </div>
       {editing && (
-        <RecordForm record={editing === 'new' ? null : editing} cemetery={cemetery} onClose={() => setEditing(null)} onSaved={saved} />
+        <RecordForm record={editing} cemetery={cemetery} onClose={() => setEditing(null)} onSaved={saved} />
       )}
     </>
   );

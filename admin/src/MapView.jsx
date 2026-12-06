@@ -43,8 +43,8 @@ export default function MapView({
     L.geoJSON(cemetery.geojson, {
       style: (f) =>
         f.properties.kind === 'boundary'
-          ? { color: '#2f5d50', weight: 2, fill: false, dashArray: '6 4', interactive: false }
-          : { color: '#2f5d50', weight: 1, fillColor: '#2f5d50', fillOpacity: 0.07, interactive: false },
+          ? { color: '#174D3D', weight: 2, fill: false, dashArray: '6 4', interactive: false }
+          : { color: '#174D3D', weight: 1, fillColor: '#174D3D', fillOpacity: 0.07, interactive: false },
       onEachFeature: (f, l) => {
         if (f.properties.kind !== 'section') return;
         const bb = l.getBounds();
@@ -71,7 +71,7 @@ export default function MapView({
         radius: sel ? 9 : outside ? 8 : 6,
         weight: sel || outside ? 3 : 2,
         color: sel ? '#6b4b00' : outside ? '#c0261d' : st.stroke,
-        fillColor: sel ? '#e0a100' : outside ? '#ffd9d6' : st.fill,
+        fillColor: sel ? '#E8B34A' : outside ? '#ffd9d6' : st.fill,
         fillOpacity: 1,
       });
       m.bindTooltip(g.grave_number, { permanent: g.id === selectedId, direction: 'top', offset: [0, -6] });
@@ -114,7 +114,7 @@ export default function MapView({
       const selected = e.id === selectedEdgeId;
       const line = L.polyline(
         [[a.latitude, a.longitude], [b.latitude, b.longitude]],
-        { color: selected ? '#e0a100' : '#8a6d3b', weight: selected ? 5 : 4, opacity: selected ? 1 : 0.85, interactive: roadMode }
+        { color: selected ? '#E8B34A' : '#8a6d3b', weight: selected ? 5 : 4, opacity: selected ? 1 : 0.85, interactive: roadMode }
       );
       if (roadMode)
         line.on('click', (ev) => {
@@ -153,7 +153,7 @@ export default function MapView({
     g.clearLayers();
     if (!draft || !draft.length) return;
     const pts = draft.map((p) => [p.latitude, p.longitude]);
-    const style = { color: '#b07d00', weight: 2, dashArray: '5 4', fillColor: '#e0a100', fillOpacity: 0.15, interactive: false };
+    const style = { color: '#b07d00', weight: 2, dashArray: '5 4', fillColor: '#E8B34A', fillOpacity: 0.15, interactive: false };
     (pts.length >= 3 ? L.polygon(pts, style) : L.polyline(pts, style)).addTo(g);
     pts.forEach((pt, i) => {
       const mk = L.marker(pt, { draggable: true, icon: L.divIcon({ className: 'vertex' + (i === selectedVertex ? ' sel' : ''), iconSize: [16, 16] }) });

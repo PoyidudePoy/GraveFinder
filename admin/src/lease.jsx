@@ -1,6 +1,6 @@
 export const STATES = {
-  available: { fill: '#ffffff', stroke: '#2f5d50', label: 'Available' },
-  paid: { fill: '#2f5d50', stroke: '#2f5d50', label: 'Occupied, lease paid' },
+  available: { fill: '#ffffff', stroke: '#174D3D', label: 'Available' },
+  paid: { fill: '#174D3D', stroke: '#174D3D', label: 'Occupied, lease paid' },
   provisional: { fill: '#3b6fb6', stroke: '#264a7d', label: 'Provisional (field-assigned)' },
   unpaid: { fill: '#8c3b34', stroke: '#8c3b34', label: 'Occupied, lease unpaid' },
   due: { fill: '#d9712b', stroke: '#9a4a0f', label: 'Lease due in 90 days' },

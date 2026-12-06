@@ -91,34 +91,36 @@ export default function Reconciliation() {
         ))}
         {notice && <span className="notice">{notice}</span>}
       </div>
-      <table>
-        <thead><tr><th>Name</th><th>Lessee</th><th>Location</th><th>Buried</th><th>Lease</th><th>Receipt</th><th>Source</th><th></th></tr></thead>
-        <tbody>
-          {list.map((r) => (
-            <Fragment key={r.id}>
-              <tr>
-                <td>{r.full_name}</td>
-                <td>{show(r.lessee_name)}</td>
-                <td>{gravePath(r)}</td>
-                <td className="nw">{show(r.burial_date)}</td>
-                <td><LeaseBadge r={r} /></td>
-                <td>{show(r.official_receipt_no)}</td>
-                <td>{r.assigned_via === 'field' ? 'Field worker' : 'Office'}</td>
-                <td className="rowactions">
-                  {r.lease_status === 'provisional' && <button className="link" onClick={() => toggle(r.id, 'encode')}>Mark encoded</button>}
-                  <button className="link" onClick={() => toggle(r.id, r.lease_status === 'paid' ? 'renew' : 'pay')}>
-                    {r.lease_status === 'paid' ? 'Renew' : 'Confirm payment'}
-                  </button>
-                </td>
-              </tr>
-              {open && open.id === r.id && (
-                <tr><td colSpan="8"><LeaseForm r={r} mode={open.mode} onClose={() => setOpen(null)} onSaved={saved} /></td></tr>
-              )}
-            </Fragment>
-          ))}
-          {!list.length && <tr><td colSpan="8" className="empty">Nothing to reconcile in this view.</td></tr>}
-        </tbody>
-      </table>
+      <div className="table-wrap">
+        <table>
+          <thead><tr><th>Name</th><th>Lessee</th><th>Location</th><th>Buried</th><th>Lease</th><th>Receipt</th><th>Source</th><th></th></tr></thead>
+          <tbody>
+            {list.map((r) => (
+              <Fragment key={r.id}>
+                <tr>
+                  <td>{r.full_name}</td>
+                  <td>{show(r.lessee_name)}</td>
+                  <td>{gravePath(r)}</td>
+                  <td className="nw">{show(r.burial_date)}</td>
+                  <td><LeaseBadge r={r} /></td>
+                  <td>{show(r.official_receipt_no)}</td>
+                  <td>{r.assigned_via === 'field' ? 'Field worker' : 'Office'}</td>
+                  <td className="rowactions">
+                    {r.lease_status === 'provisional' && <button className="link" onClick={() => toggle(r.id, 'encode')}>Mark encoded</button>}
+                    <button className="link" onClick={() => toggle(r.id, r.lease_status === 'paid' ? 'renew' : 'pay')}>
+                      {r.lease_status === 'paid' ? 'Renew' : 'Confirm payment'}
+                    </button>
+                  </td>
+                </tr>
+                {open && open.id === r.id && (
+                  <tr><td colSpan="8"><LeaseForm r={r} mode={open.mode} onClose={() => setOpen(null)} onSaved={saved} /></td></tr>
+                )}
+              </Fragment>
+            ))}
+            {!list.length && <tr><td colSpan="8" className="empty">Nothing to reconcile in this view.</td></tr>}
+          </tbody>
+        </table>
+      </div>
     </>
   );
 }
